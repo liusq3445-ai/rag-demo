@@ -1,0 +1,16 @@
+# 构建上下文裁剪：只放镜像真正需要的文件
+.git
+.gitignore
+.env
+.env.example
+.workbuddy
+.tmp
+.venv
+venv
+**/__pycache__
+**/*.pyc
+docs
+tests
+deploy
+README.md
+data/index/**/*.lock

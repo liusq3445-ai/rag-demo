@@ -1,0 +1,913 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RAG Agent 控制台 · 双路召回 / RRF / 重排 / 全链路埋点</title>
+<style>
+  :root{
+    --bg:#0e1116; --bg2:#151a21; --bg3:#1b222b; --line:#252d38;
+    --fg:#e6ebf2; --fg2:#9aa7b8; --fg3:#6b7889;
+    --acc:#4fc3a1; --acc2:#5aa9f0; --warn:#e5b567; --err:#e06c75; --violet:#a78bfa;
+    --radius:10px;
+    --mono:ui-monospace,SFMono-Regular,"Cascadia Mono",Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 15% -10%, #16222c 0%, transparent 60%), var(--bg);
+    color:var(--fg);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    min-height:100vh;
+  }
+  code,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+  /* ---------- topbar ---------- */
+  .topbar{
+    position:sticky;top:0;z-index:10;
+    display:flex;align-items:center;gap:16px;flex-wrap:wrap;
+    padding:12px 20px;border-bottom:1px solid var(--line);
+    background:rgba(14,17,22,.86);backdrop-filter:blur(10px);
+  }
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.2px}
+  .brand .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 10px var(--acc)}
+  .brand small{color:var(--fg3);font-weight:400;font-size:12px;margin-left:2px}
+  .pills{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;
+    padding:3px 10px;border:1px solid var(--line);border-radius:999px;
+    background:var(--bg2);color:var(--fg2);font-size:12px;
+  }
+  .pill b{color:var(--fg);font-weight:600}
+  .pill.ok{border-color:#2c4a3f;color:#8fd9c0}
+  .pill.warn{border-color:#4a4230;color:var(--warn)}
+
+  /* ---------- layout ---------- */
+  .grid{
+    display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
+    gap:16px;padding:16px 20px 40px;align-items:start;max-width:1680px;margin:0 auto;
+  }
+  .col{display:flex;flex-direction:column;gap:16px;min-width:0}
+  @media (max-width:1100px){ .grid{grid-template-columns:1fr} }
+
+  .card{
+    background:linear-gradient(180deg,var(--bg2),#12171e);
+    border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;
+    box-shadow:0 1px 0 rgba(255,255,255,.02) inset;
+  }
+  .card-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .card-head h2{margin:0;font-size:13px;font-weight:600;letter-spacing:.3px;color:var(--fg)}
+  .card-head .hint{margin-left:auto;color:var(--fg3);font-size:11px}
+
+  /* ---------- input ---------- */
+  textarea{
+    width:100%;min-height:76px;resize:vertical;
+    background:var(--bg3);color:var(--fg);border:1px solid var(--line);border-radius:8px;
+    padding:10px 12px;font:inherit;outline:none;
+  }
+  textarea:focus{border-color:#33566b;box-shadow:0 0 0 3px rgba(90,169,240,.12)}
+  .controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:10px}
+  .toggle{display:inline-flex;align-items:center;gap:7px;color:var(--fg2);cursor:pointer;user-select:none;font-size:13px}
+  .toggle input{appearance:none;width:34px;height:18px;border-radius:999px;background:#2a3340;position:relative;cursor:pointer;transition:.18s}
+  .toggle input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#8b98a8;transition:.18s}
+  .toggle input:checked{background:#1f4d43}
+  .toggle input:checked::after{left:18px;background:var(--acc)}
+  .num{display:inline-flex;align-items:center;gap:6px;color:var(--fg2);font-size:13px}
+  .num input,.num select{
+    width:56px;background:var(--bg3);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:3px 6px;font-family:var(--mono);font-size:13px;outline:none;
+  }
+  button{
+    font:inherit;cursor:pointer;border-radius:7px;border:1px solid var(--line);
+    background:var(--bg3);color:var(--fg2);padding:6px 14px;transition:.15s;
+  }
+  button:hover{color:var(--fg);border-color:#3a4656}
+  button.primary{
+    margin-left:auto;background:linear-gradient(180deg,#2f7d67,#26634f);
+    border-color:#3b8a72;color:#eafff7;font-weight:600;padding:7px 20px;
+  }
+  button.primary:hover{filter:brightness(1.08)}
+  button:disabled{opacity:.5;cursor:not-allowed;filter:none}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .chip{
+    font-size:12px;color:var(--fg2);background:#131a22;border:1px dashed #2b3644;
+    border-radius:999px;padding:3px 10px;cursor:pointer;transition:.15s;
+  }
+  .chip:hover{color:var(--fg);border-color:#3d5064;border-style:solid}
+
+  /* ---------- answer ---------- */
+  .status{font-size:11px;color:var(--fg3);display:inline-flex;align-items:center;gap:6px}
+  .status .led{width:6px;height:6px;border-radius:50%;background:var(--fg3)}
+  .status.busy .led{background:var(--acc2);animation:pulse 1s infinite}
+  .status.done .led{background:var(--acc)}
+  .status.err .led{background:var(--err)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+  .answer{white-space:pre-wrap;word-break:break-word;font-size:14.5px;line-height:1.75;min-height:64px}
+  .answer .ph{color:var(--fg3)}
+  .answer .caret{display:inline-block;width:7px;height:15px;background:var(--acc);margin-left:2px;vertical-align:-2px;animation:blink .9s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .notices{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+  .notice{
+    font-size:12px;color:#e8cf9f;background:#2a2418;border:1px solid #4a4029;
+    border-radius:7px;padding:6px 10px;
+  }
+  .notice.err{color:#f0b8bc;background:#2b1a1c;border-color:#4d2b2f}
+
+  /* ---------- latency ---------- */
+  .lat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .lat{background:#131920;border:1px solid #1f2833;border-radius:8px;padding:8px 10px}
+  .lat .k{font-size:11px;color:var(--fg3);letter-spacing:.3px}
+  .lat .v{font-family:var(--mono);font-size:19px;color:var(--fg);line-height:1.3}
+  .lat .v small{font-size:11px;color:var(--fg3);margin-left:2px}
+  .lat.hl .v{color:var(--acc)}
+  .lat.cli .v{color:var(--acc2)}
+  .stack{display:flex;height:12px;border-radius:6px;overflow:hidden;margin-top:12px;background:#0e131a;border:1px solid #1f2833}
+  .stack i{display:block;height:100%}
+  .stack-legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:var(--fg3)}
+  .stack-legend span{display:inline-flex;align-items:center;gap:5px}
+  .sw{width:8px;height:8px;border-radius:2px;display:inline-block}
+
+  /* ---------- funnel ---------- */
+  .fn{display:flex;flex-direction:column;gap:7px}
+  .fn-row{display:grid;grid-template-columns:74px 1fr 44px;gap:8px;align-items:center;font-size:12px}
+  .fn-row .name{color:var(--fg2)}
+  .fn-bar{height:8px;border-radius:4px;background:#0e131a;overflow:hidden;border:1px solid #1c242e}
+  .fn-bar i{display:block;height:100%;background:linear-gradient(90deg,#2f7d67,#4fc3a1);transition:width .35s}
+  .fn-row .n{font-family:var(--mono);text-align:right;color:var(--fg)}
+
+  /* ---------- waterfall ---------- */
+  .wf{display:flex;flex-direction:column;gap:5px}
+  .wf-row{display:grid;grid-template-columns:96px 1fr 62px 96px;gap:8px;align-items:center;font-size:12px}
+  .wf-row .name{color:var(--fg2);font-family:var(--mono);font-size:11.5px}
+  .wf-track{position:relative;height:14px;background:#0e131a;border-radius:4px;border:1px solid #1c242e;overflow:hidden}
+  .wf-track i{position:absolute;top:2px;bottom:2px;border-radius:3px;transition:left .35s,width .35s}
+  .wf-row .ms{font-family:var(--mono);text-align:right;color:var(--fg2);font-size:11.5px}
+  .wf-row .meta{font-family:var(--mono);font-size:10.5px;color:var(--fg3);text-align:right;white-space:nowrap}
+  .wf-row.deg .name{color:var(--warn)}
+  .wf-row.deg .ms{color:var(--warn)}
+  .wf-row.deg .meta{color:var(--warn)}
+  .wf-foot{margin-top:8px;font-size:11px;color:var(--fg3)}
+
+  /* ---------- docs ---------- */
+  .doc{padding:7px 0;border-bottom:1px dashed #1f2833}
+  .doc:last-child{border-bottom:0}
+  .doc-top{display:flex;gap:8px;align-items:baseline;font-size:12.5px}
+  .doc-id{font-family:var(--mono);color:var(--fg3);font-size:11px}
+  .doc-title{color:var(--fg)}
+  .doc-score{margin-left:auto;font-family:var(--mono);color:var(--acc);font-size:11.5px}
+  .doc-bar{height:3px;border-radius:2px;background:#151d26;margin-top:5px;overflow:hidden}
+  .doc-bar i{display:block;height:100%;background:linear-gradient(90deg,#3b6f8f,#5aa9f0)}
+
+  /* ---------- metrics ---------- */
+  .mt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .mt{background:#131920;border:1px solid #1f2833;border-radius:8px;padding:7px 9px}
+  .mt .k{font-size:10px;color:var(--fg3);line-height:1.35}
+  .mt .v{font-family:var(--mono);font-size:15px;color:var(--fg)}
+  .mt .v.warn{color:var(--warn)}
+  .mt .v.err{color:var(--err)}
+  .mt-sec{margin-top:12px}
+  .mt-sec h3{margin:0 0 6px;font-size:11px;font-weight:600;color:var(--fg3);letter-spacing:.4px}
+  .mt-bars{display:flex;flex-direction:column;gap:4px}
+  .mt-bar{display:grid;grid-template-columns:170px 1fr 108px;gap:8px;align-items:center;font-size:11px}
+  .mt-bar .name{color:var(--fg2);font-family:var(--mono);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mt-bar .t{height:6px;background:#0e131a;border-radius:3px;overflow:hidden;border:1px solid #1c242e}
+  .mt-bar .t i{display:block;height:100%;background:linear-gradient(90deg,#3b6f8f,#5aa9f0)}
+  .mt-bar .n{text-align:right;font-family:var(--mono);color:var(--fg2);font-size:10.5px;white-space:nowrap}
+  .spark{margin-top:12px}
+  .spark .k{font-size:10.5px;color:var(--fg3);margin-bottom:4px}
+  .spark svg{display:block;width:100%;height:44px}
+  .empty{color:var(--fg3);font-size:12px;padding:6px 0}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="dot"></span> RAG Agent 控制台
+    <small>双路召回 · RRF · 粗排 · 重排 · 全节点埋点</small>
+  </div>
+  <div class="pills">
+    <span class="pill" id="pill-mode">mode <b>—</b></span>
+    <span class="pill" id="pill-collection">index <b>—</b></span>
+    <span class="pill" id="pill-inflight">inflight <b>0</b></span>
+    <button id="btn-refresh">刷新指标</button>
+  </div>
+</header>
+
+<main class="grid">
+  <!-- ================= 左：交互 ================= -->
+  <section class="col">
+    <div class="card">
+      <div class="card-head"><h2>提问</h2><span class="hint">Enter 发送 · Shift+Enter 换行</span></div>
+      <textarea id="q" placeholder="例如：为什么重排要放在粗排之后？"></textarea>
+      <div class="controls">
+        <label class="toggle"><input type="checkbox" id="f-rewrite"><span>查询改写</span></label>
+        <label class="toggle"><input type="checkbox" id="f-rerank" checked><span>重排</span></label>
+        <label class="num">top_k<input type="number" id="topk" value="5" min="1" max="10"></label>
+        <button class="primary" id="send">发送</button>
+      </div>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>回答</h2>
+        <span class="hint" id="trace-id" style="margin-left:auto;margin-right:10px">trace —</span>
+        <span class="status" id="status"><span class="led"></span><span id="status-text">空闲</span></span>
+      </div>
+      <div class="answer" id="answer"><span class="ph">等待提问…</span></div>
+      <div class="notices" id="notices"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>召回漏斗</h2><span class="hint">每环节命中数</span></div>
+      <div class="fn" id="funnel"><div class="empty">尚未发起请求</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>命中文档</h2><span class="hint">重排后 top-k</span></div>
+      <div id="docs"><div class="empty">尚未发起请求</div></div>
+    </div>
+  </section>
+
+  <!-- ================= 右：可观测 ================= -->
+  <section class="col">
+    <div class="card">
+      <div class="card-head"><h2>TTFT 分解</h2><span class="hint">客户端体感 vs 服务端打点</span></div>
+      <div class="lat-grid">
+        <div class="lat cli"><div class="k">客户端首字</div><div class="v" id="lat-client">—<small>ms</small></div></div>
+        <div class="lat hl"><div class="k">服务端 TTFT</div><div class="v" id="lat-ttft">—<small>ms</small></div></div>
+        <div class="lat"><div class="k">总耗时</div><div class="v" id="lat-total">—<small>ms</small></div></div>
+        <div class="lat"><div class="k">检索阶段</div><div class="v" id="lat-retrieval">—<small>ms</small></div></div>
+        <div class="lat"><div class="k">LLM 首 token</div><div class="v" id="lat-llm">—<small>ms</small></div></div>
+        <div class="lat"><div class="k">prompt / completion</div><div class="v" id="lat-tokens">—</div></div>
+      </div>
+      <div class="stack" id="ttft-stack"></div>
+      <div class="stack-legend">
+        <span><i class="sw" style="background:#3b6f8f"></i>检索</span>
+        <span><i class="sw" style="background:#4fc3a1"></i>LLM 首 token</span>
+        <span><i class="sw" style="background:#3a4656"></i>首字后生成</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>节点瀑布</h2><span class="hint">按拓扑还原时间轴</span></div>
+      <div class="wf" id="waterfall"><div class="empty">尚未发起请求</div></div>
+      <div class="wf-foot" id="wf-foot"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>实时指标</h2><span class="hint" id="metrics-ts">—</span></div>
+      <div class="mt-grid" id="metrics-top"></div>
+      <div class="mt-sec">
+        <h3>各节点平均耗时 node_duration_seconds（来自 Prometheus 直方图）</h3>
+        <div class="mt-bars" id="metrics-nodes"><div class="empty">—</div></div>
+      </div>
+      <div class="mt-sec">
+        <h3>Token 消耗归因 node_tokens_total（按节点拆输入 / 输出）</h3>
+        <div class="mt-bars" id="metrics-tokens"><div class="empty">—</div></div>
+      </div>
+      <div class="spark" id="spark"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+/* ============================================================
+   配置
+   ============================================================ */
+const NODE_ORDER = [
+  "analyze_query", "vector_recall", "bm25_recall", "rrf_fuse",
+  "coarse_rank", "rerank", "build_context", "generate",
+];
+const NODE_CN = {
+  analyze_query: "查询改写", vector_recall: "向量召回", bm25_recall: "BM25 召回",
+  rrf_fuse: "RRF 融合", coarse_rank: "粗排", rerank: "重排",
+  build_context: "上下文构建", generate: "生成",
+};
+const ROUTE_CN = { vector: "向量", bm25: "BM25", fused: "RRF 融合", coarse: "粗排", rerank: "重排" };
+const REASON_CN = {
+  rerank_timeout: "重排超过超时线，已透传粗排结果（答案质量下降，延迟可控）",
+  rerank_error: "重排模型报错，已透传粗排结果",
+  vector_unavailable: "向量库不可用，本次走 BM25 单路召回",
+  bm25_unavailable: "BM25 索引不可用，本次走向量单路召回",
+  llm_rate_limited: "模型侧限流，已重试或降级",
+  llm_timeout: "模型首 token 超时，已降级",
+  llm_error: "模型调用失败，已降级",
+  rewrite_failed: "查询改写失败，已退回原始问题",
+  empty_recall: "双路均无命中，返回兜底说明",
+};
+
+const EXAMPLES = [
+  "RRF 里的 k 为什么要取 60？",
+  "为什么重排要放在粗排之后？",
+  "向量检索和 BM25 到底有什么区别？",
+  "HNSW 的 ef_search 调大会怎样？",
+  "DeepSeek 流式怎么拿到真实 token 用量？",
+  "首字延迟变慢了该查哪一段？",
+];
+
+/* ============================================================
+   状态
+   ============================================================ */
+const S = {
+  running: false,
+  history: [],        // 每次请求的客户端首字时延，用于 sparkline
+  lastNodes: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+const ms = (v) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString());
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* ============================================================
+   指标面板：解析 Prometheus 文本
+   ============================================================ */
+function parseProm(text) {
+  const samples = [];
+  for (const line of text.split("\n")) {
+    if (!line || line[0] === "#") continue;
+    const m = line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(\S+)/);
+    if (!m) continue;
+    const labels = {};
+    if (m[2]) {
+      const re = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g;
+      let lm;
+      while ((lm = re.exec(m[2]))) labels[lm[1]] = lm[2];
+    }
+    const v = Number(m[3]);
+    if (!Number.isFinite(v)) continue;
+    samples.push({ name: m[1], labels, value: v });
+  }
+  return samples;
+}
+
+function pick(samples, name, filter = {}) {
+  for (const s of samples) {
+    if (s.name !== name) continue;
+    let ok = true;
+    for (const k of Object.keys(filter)) if (s.labels[k] !== filter[k]) { ok = false; break; }
+    if (ok) return s.value;
+  }
+  return undefined;
+}
+
+function sumBy(samples, name, key = "node") {
+  const out = {};
+  for (const s of samples) {
+    if (s.name !== name) continue;
+    const k = s.labels[key];
+    if (!k) continue;
+    out[k] = (out[k] || 0) + s.value;
+  }
+  return out;
+}
+
+/** 直方图分位数：桶区间内线性插值，与 Prometheus histogram_quantile 同思路 */
+function quantile(buckets, q) {
+  const list = buckets.filter((b) => Number.isFinite(b.le) && b.count > 0).sort((a, b) => a.le - b.le);
+  if (!list.length) return null;
+  const total = list[list.length - 1].count;
+  if (!total) return null;
+  const target = q * total;
+  let prevLe = 0, prevCount = 0;
+  for (const b of list) {
+    if (b.count >= target) {
+      if (b.le === Infinity) return prevLe;
+      const span = b.count - prevCount;
+      if (span <= 0) return b.le;
+      return prevLe + ((target - prevCount) / span) * (b.le - prevLe);
+    }
+    prevLe = b.le; prevCount = b.count;
+  }
+  return prevLe;
+}
+
+function ttftBuckets(samples, model) {
+  const map = new Map();
+  for (const s of samples) {
+    if (s.name !== "rag_agent_ttft_seconds_bucket") continue;
+    if (model && s.labels.model !== model) continue;
+    const le = s.labels.le === "+Inf" ? Infinity : Number(s.labels.le);
+    if (!Number.isFinite(le) && le !== Infinity) continue;
+    map.set(le, (map.get(le) || 0) + s.value);
+  }
+  return [...map.entries()].map(([le, count]) => ({ le, count }));
+}
+
+/* ============================================================
+   实时指标渲染
+   ============================================================ */
+async function refreshMetrics() {
+  let samples;
+  try {
+    const res = await fetch("/metrics", { cache: "no-store" });
+    samples = parseProm(await res.text());
+  } catch (e) {
+    $("metrics-ts").textContent = "指标拉取失败";
+    return;
+  }
+
+  const reqByStatus = sumBy(samples, "rag_agent_requests_total", "status");
+  const ok = reqByStatus.ok || 0;
+  const degraded = reqByStatus.degraded || 0;
+  const error = reqByStatus.error || 0;
+  const cancelled = reqByStatus.cancelled || 0;
+  const inflight = pick(samples, "rag_agent_inflight_requests") || 0;
+  const indexDocs = pick(samples, "rag_agent_index_docs") || 0;
+  const circuit = pick(samples, "rag_agent_circuit_state") || 0;
+  const emptyRecall = pick(samples, "rag_agent_empty_recall_total") || 0;
+
+  const tk = {};
+  for (const s of samples) {
+    if (s.name !== "rag_agent_llm_tokens_total") continue;
+    const k = s.labels.kind || "?";
+    tk[k] = (tk[k] || 0) + s.value;
+  }
+
+  $("pill-inflight").innerHTML = "inflight <b>" + inflight + "</b>";
+  $("pill-collection").innerHTML = "index <b>" + indexDocs + "</b>";
+
+  const cells = [
+    { k: "requests_total（请求总数）", v: ok + degraded + error + cancelled },
+    { k: "status=ok（成功）", v: ok },
+    { k: "status=degraded（降级）", v: degraded, cls: degraded ? "warn" : "" },
+    { k: "error/cancelled（错误 / 取消）", v: error + " / " + cancelled, cls: error ? "err" : "" },
+    { k: "empty_recall（空召回次数）", v: emptyRecall, cls: emptyRecall ? "warn" : "" },
+    { k: "ttft p50（首字延迟中位，s）", v: fmtQ(quantile(ttftBuckets(samples), 0.5)) },
+    { k: "ttft p95（首字延迟 p95，s）", v: fmtQ(quantile(ttftBuckets(samples), 0.95)) },
+    { k: "llm_tokens（输入 / 输出 token）", v: (tk.prompt || 0).toLocaleString() + " / " + (tk.completion || 0).toLocaleString() },
+  ];
+
+  const top = $("metrics-top");
+  top.innerHTML = "";
+  for (const c of cells) {
+    const box = el("div", "mt");
+    box.appendChild(el("div", "k", c.k));
+    box.appendChild(el("div", "v " + (c.cls || ""), String(c.v)));
+    top.appendChild(box);
+  }
+
+  // 熔断状态单独提示
+  if (circuit >= 1) {
+    const warn = el("div", "notice", "熔断器 OPEN：模型调用被快速失败，正在冷却");
+    $("notices").appendChild(warn);
+  }
+
+  // 各节点平均耗时
+  const sum = sumBy(samples, "rag_agent_node_duration_seconds_sum", "node");
+  const cnt = sumBy(samples, "rag_agent_node_duration_seconds_count", "node");
+  const rows = NODE_ORDER.filter((n) => (cnt[n] || 0) > 0)
+    .map((n) => ({ name: n, avg: (sum[n] || 0) / cnt[n], n: cnt[n] }));
+  const max = Math.max(1e-6, ...rows.map((r) => r.avg));
+  const host = $("metrics-nodes");
+  host.innerHTML = "";
+  if (!rows.length) host.appendChild(el("div", "empty", "还没有样本"));
+  for (const r of rows) {
+    const row = el("div", "mt-bar");
+    row.appendChild(el("span", "name", r.name + "（" + (NODE_CN[r.name] || "—") + "）"));
+    const t = el("div", "t");
+    const i = el("i");
+    i.style.width = Math.max(2, (r.avg / max) * 100) + "%";
+    t.appendChild(i);
+    row.appendChild(t);
+    row.appendChild(el("span", "n", (r.avg * 1000).toFixed(1) + "ms"));
+    host.appendChild(row);
+  }
+
+  /* ---------- token 消耗归因：按节点拆 prompt / completion ---------- */
+  const tsum = sumBy2(samples, "rag_agent_node_tokens_total", "node", "kind");
+  const tokenHost = $("metrics-tokens");
+  tokenHost.innerHTML = "";
+  const tokenRows = NODE_ORDER
+    .map((n) => {
+      const p = (tsum[n] && tsum[n].prompt) || 0;
+      const c = (tsum[n] && tsum[n].completion) || 0;
+      return { name: n, prompt: p, completion: c, total: p + c };
+    })
+    .filter((r) => r.total > 0)
+    .sort((a, b) => b.total - a.total);
+  if (!tokenRows.length) {
+    tokenHost.appendChild(el("div", "empty", "还没有 LLM token 样本"));
+  } else {
+    const tmax = Math.max(...tokenRows.map((r) => r.total));
+    let allPrompt = 0, allCompletion = 0;
+    for (const r of tokenRows) { allPrompt += r.prompt; allCompletion += r.completion; }
+    for (const r of tokenRows) {
+      const row = el("div", "mt-bar");
+      row.appendChild(el("span", "name", r.name + "（" + (NODE_CN[r.name] || "—") + "）"));
+      const t = el("div", "t");
+      const i = el("i");
+      i.style.width = Math.max(2, (r.total / tmax) * 100) + "%";
+      const share = r.total / (allPrompt + allCompletion) * 100;
+      row.title = (r.name + " 占全部 token " + share.toFixed(1) + "%");
+      t.appendChild(i);
+      row.appendChild(t);
+      row.appendChild(el("span", "n", "入 " + r.prompt.toLocaleString() + " / 出 " + r.completion.toLocaleString()));
+      tokenHost.appendChild(row);
+    }
+    const foot = el("div", "wf-foot",
+      "合计 输入 " + allPrompt.toLocaleString() + " · 输出 " + allCompletion.toLocaleString() +
+      "　｜　只有 LLM 节点计 token：改写（analyze_query）与生成（generate）。" +
+      "检索类节点不走 LLM —— 向量召回消耗 embedding token、重排消耗 query-doc 对 token，都是本地模型、不计费。");
+    tokenHost.appendChild(foot);
+  }
+
+  $("metrics-ts").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN");
+}
+
+const fmtQ = (v) => (v === null ? "—" : v.toFixed(3));
+
+/* 双标签聚合：{node: {kind: value}}，用于 token 按节点 × 类型归因 */
+function sumBy2(samples, name, l1, l2) {
+  const out = {};
+  for (const s of samples) {
+    if (s.name !== name) continue;
+    const a = s.labels[l1] || "?";
+    const b = s.labels[l2] || "?";
+    if (!out[a]) out[a] = {};
+    out[a][b] = (out[a][b] || 0) + s.value;
+  }
+  return out;
+}
+
+/* ============================================================
+   客户端首字时延 sparkline
+   ============================================================ */
+function drawSpark() {
+  const host = $("spark");
+  host.innerHTML = "";
+  if (!S.history.length) return;
+  host.appendChild(el("div", "k", "最近 " + S.history.length + " 次请求的客户端首字（ms）"));
+  const w = 600, h = 44, pad = 3;
+  const max = Math.max(...S.history, 1);
+  const min = Math.min(...S.history);
+  const span = Math.max(1, max - min);
+  const pts = S.history.map((v, idx) => {
+    const x = S.history.length === 1 ? w / 2 : pad + (idx / (S.history.length - 1)) * (w - 2 * pad);
+    const y = h - pad - ((v - min) / span) * (h - 2 * pad);
+    return [x, y];
+  });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" "));
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "#4fc3a1");
+  path.setAttribute("stroke-width", "1.6");
+  svg.appendChild(path);
+  for (const [x, y] of pts) {
+    const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    c.setAttribute("cx", x.toFixed(1)); c.setAttribute("cy", y.toFixed(1)); c.setAttribute("r", "2.2");
+    c.setAttribute("fill", "#4fc3a1");
+    svg.appendChild(c);
+  }
+  host.appendChild(svg);
+}
+
+/* ============================================================
+   瀑布：按链路拓扑还原时间轴
+   ============================================================ */
+function buildTimeline(nodes) {
+  const dur = (n) => (nodes[n] && typeof nodes[n].duration_ms === "number" ? nodes[n].duration_ms : 0);
+  const segs = [];
+  let cursor = 0;
+
+  if (nodes.analyze_query && dur("analyze_query") > 0.05) {
+    segs.push({ name: "analyze_query", start: cursor, dur: dur("analyze_query") });
+    cursor += dur("analyze_query");
+  }
+  // 双路并行：同时起跑，取较慢者结束
+  const v = dur("vector_recall"), b = dur("bm25_recall");
+  if (nodes.vector_recall) segs.push({ name: "vector_recall", start: cursor, dur: v, parallel: true });
+  if (nodes.bm25_recall) segs.push({ name: "bm25_recall", start: cursor, dur: b, parallel: true });
+  cursor += Math.max(v, b);
+
+  for (const n of ["rrf_fuse", "coarse_rank", "rerank", "build_context", "generate"]) {
+    if (!nodes[n]) continue;
+    segs.push({ name: n, start: cursor, dur: dur(n) });
+    cursor += dur(n);
+  }
+  return { segs, span: Math.max(cursor, 1) };
+}
+
+const SEG_COLOR = {
+  analyze_query: "#a78bfa", vector_recall: "#3b6f8f", bm25_recall: "#3b6f8f",
+  rrf_fuse: "#4a5a6d", coarse_rank: "#4a5a6d", rerank: "#e5b567",
+  build_context: "#4a5a6d", generate: "#4fc3a1",
+};
+
+function renderWaterfall(nodes, trace) {
+  const host = $("waterfall");
+  host.innerHTML = "";
+  if (!nodes || !Object.keys(nodes).length) {
+    host.appendChild(el("div", "empty", "尚无数据"));
+    return;
+  }
+  const { segs, span } = buildTimeline(nodes);
+
+  for (const seg of segs) {
+    const meta = nodes[seg.name] || {};
+    const isDeg = Array.isArray(meta.degraded) && meta.degraded.length > 0;
+    const row = el("div", "wf-row" + (isDeg ? " deg" : ""));
+    row.appendChild(el("span", "name", seg.name));
+
+    const track = el("div", "wf-track");
+    const bar = el("i");
+    bar.style.left = Math.min(100, (seg.start / span) * 100) + "%";
+    bar.style.width = Math.max(0.6, (seg.dur / span) * 100) + "%";
+    bar.style.background = SEG_COLOR[seg.name] || "#4a5a6d";
+    if (seg.parallel) bar.style.opacity = "0.75";
+    bar.title = seg.name + " " + seg.dur.toFixed(1) + "ms";
+    track.appendChild(bar);
+    row.appendChild(track);
+
+    row.appendChild(el("span", "ms", seg.dur.toFixed(seg.dur < 10 ? 2 : 0)));
+
+    const extras = [];
+    if (typeof meta.hits === "number") extras.push("hits=" + meta.hits);
+    if (meta.tokens) extras.push("tok " + meta.tokens.prompt_tokens + "/" + meta.tokens.completion_tokens);
+    else if (typeof meta.context_tokens === "number") extras.push("ctx=" + meta.context_tokens);
+    if (isDeg) extras.push("degraded");
+    row.appendChild(el("span", "meta", extras.join(" ")));
+    host.appendChild(row);
+  }
+
+  $("wf-foot").textContent =
+    "还原口径：analyze_query 串行前置；vector/bm25 并行起跑、取较慢者汇合；其后按 rrf → coarse → rerank → context → generate 串行。" +
+    " 合计 " + span.toFixed(0) + "ms（服务端记录总耗时 " + ms(trace && trace.total_ms) + "ms）。";
+}
+
+/* ============================================================
+   漏斗 / 文档 / 延迟面板
+   ============================================================ */
+function renderFunnel(funnel) {
+  const host = $("funnel");
+  host.innerHTML = "";
+  if (!funnel || !Object.keys(funnel).length) {
+    host.appendChild(el("div", "empty", "尚无数据"));
+    return;
+  }
+  const order = ["vector", "bm25", "fused", "coarse", "rerank"];
+  const max = Math.max(1, ...order.map((k) => funnel[k] || 0));
+  for (const k of order) {
+    const n = funnel[k] || 0;
+    const row = el("div", "fn-row");
+    row.appendChild(el("span", "name", ROUTE_CN[k]));
+    const bar = el("div", "fn-bar");
+    const i = el("i");
+    i.style.width = (n / max) * 100 + "%";
+    bar.appendChild(i);
+    row.appendChild(bar);
+    row.appendChild(el("span", "n", String(n)));
+    host.appendChild(row);
+  }
+}
+
+function renderDocs(docs) {
+  const host = $("docs");
+  host.innerHTML = "";
+  if (!docs || !docs.length) {
+    host.appendChild(el("div", "empty", "无命中文档"));
+    return;
+  }
+  const max = Math.max(...docs.map((d) => d.score || 0), 1e-6);
+  for (const d of docs) {
+    const box = el("div", "doc");
+    const top = el("div", "doc-top");
+    top.appendChild(el("span", "doc-id", d.doc_id));
+    top.appendChild(el("span", "doc-title", d.title || "(无标题)"));
+    top.appendChild(el("span", "doc-score", (d.score || 0).toFixed(4)));
+    box.appendChild(top);
+    const bar = el("div", "doc-bar");
+    const i = el("i");
+    i.style.width = Math.max(1.5, ((d.score || 0) / max) * 100) + "%";
+    bar.appendChild(i);
+    box.appendChild(bar);
+    host.appendChild(box);
+  }
+}
+
+function renderLatency(clientTtft, trace) {
+  if (!trace) return;
+  $("lat-client").innerHTML = ms(clientTtft) + "<small>ms</small>";
+  $("lat-ttft").innerHTML = ms(trace.ttft_ms) + "<small>ms</small>";
+  $("lat-total").innerHTML = ms(trace.total_ms) + "<small>ms</small>";
+  $("lat-retrieval").innerHTML = ms(trace.retrieval_ms) + "<small>ms</small>";
+  $("lat-llm").innerHTML = ms(trace.llm_ttft_ms) + "<small>ms</small>";
+  const usage = trace.usage || {};
+  $("lat-tokens").textContent = (usage.prompt_tokens || 0) + " / " + (usage.completion_tokens || 0);
+
+  const total = Math.max(trace.total_ms || 1, 1);
+  const ret = Math.max(0, trace.retrieval_ms || 0);
+  const llm = Math.max(0, trace.llm_ttft_ms || 0);
+  const rest = Math.max(0, total - ret - llm);
+  const stack = $("ttft-stack");
+  stack.innerHTML = "";
+  const parts = [
+    { v: ret, c: "#3b6f8f", t: "检索 " + Math.round(ret) + "ms" },
+    { v: llm, c: "#4fc3a1", t: "LLM 首 token " + Math.round(llm) + "ms" },
+    { v: rest, c: "#3a4656", t: "首字后生成 " + Math.round(rest) + "ms" },
+  ];
+  for (const p of parts) {
+    if (p.v <= 0) continue;
+    const i = el("i");
+    i.style.width = (p.v / total) * 100 + "%";
+    i.style.background = p.c;
+    i.title = p.t;
+    stack.appendChild(i);
+  }
+}
+
+/* ============================================================
+   SSE 请求
+   ============================================================ */
+function setStatus(text, cls) {
+  $("status-text").textContent = text;
+  $("status").className = "status " + (cls || "");
+}
+
+function addNotice(text, isErr) {
+  const n = el("div", "notice" + (isErr ? " err" : ""), text);
+  $("notices").appendChild(n);
+}
+
+function resetPanels() {
+  $("notices").innerHTML = "";
+  $("answer").innerHTML = "";
+  $("funnel").innerHTML = '<div class="empty">检索中…</div>';
+  $("docs").innerHTML = '<div class="empty">检索中…</div>';
+  $("waterfall").innerHTML = '<div class="empty">生成中…</div>';
+  $("wf-foot").textContent = "";
+  ["lat-client", "lat-ttft", "lat-total", "lat-retrieval", "lat-llm"].forEach((id) => {
+    $(id).innerHTML = "—<small>ms</small>";
+  });
+  $("lat-tokens").textContent = "—";
+  $("ttft-stack").innerHTML = "";
+}
+
+async function ask(query) {
+  if (!query.trim() || S.running) return;
+  S.running = true;
+  $("send").disabled = true;
+  resetPanels();
+  setStatus("检索中…", "busy");
+
+  const payload = {
+    query: query,
+    top_k: Math.max(1, Math.min(10, Number($("topk").value) || 5)),
+    flags: {
+      enable_rewrite: $("f-rewrite").checked,
+      enable_rerank: $("f-rerank").checked,
+    },
+  };
+
+  const t0 = performance.now();
+  let firstDeltaAt = null;
+  let answerText = "";
+  let usage = null;
+  let nodes = null;
+  let trace = null;
+  let errMsg = null;
+  const answerEl = $("answer");
+  const caret = el("span", "caret");
+  answerEl.appendChild(caret);
+
+  try {
+    const res = await fetch("/api/v1/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok || !res.body) {
+      throw new Error("HTTP " + res.status + " " + (await res.text()).slice(0, 200));
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buf = "";
+
+    // 手工解析 SSE：按空行切块，不依赖 EventSource（POST + 流式）
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+
+      let sep;
+      while ((sep = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, sep);
+        buf = buf.slice(sep + 2);
+        let event = "message";
+        let data = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event: ")) event = line.slice(7).trim();
+          else if (line.startsWith("data: ")) data += line.slice(6);
+        }
+        if (!data) continue;
+        let p;
+        try { p = JSON.parse(data); } catch { continue; }
+
+        if (event === "meta") {
+          if (p.trace_id) $("trace-id").textContent = "trace " + p.trace_id;
+          const f = p.flags || {};
+          const flagsText =
+            "改写 " + (f.enable_rewrite ? "on" : "off") + " · 重排 " + (f.enable_rerank === false ? "off" : "on");
+          $("pill-mode").innerHTML =
+            "mode <b>" + esc(p.mode || p.model || "—") + "</b> <span style=\"color:var(--fg3)\">" + flagsText + "</span>";
+        } else if (event === "delta") {
+          if (firstDeltaAt === null) {
+            firstDeltaAt = performance.now() - t0;
+            setStatus("生成中…", "busy");
+            if (caret.parentNode) caret.remove();
+          }
+          answerText += p.text || "";
+          answerEl.textContent = answerText;
+          answerEl.appendChild(caret);
+        } else if (event === "retrieval") {
+          renderFunnel(p.funnel || {});
+          renderDocs(p.docs || []);
+          setStatus("已检索 " + ((p.docs || []).length) + " 篇，等待首字…", "busy");
+        } else if (event === "notice") {
+          const reason = p.reason || "unknown";
+          addNotice((REASON_CN[reason] || "降级：" + reason) + (p.detail ? "（" + p.detail + "）" : ""), reason === "internal_error");
+        } else if (event === "done") {
+          usage = p.usage || null;
+          trace = p.trace || null;
+          nodes = (trace && trace.nodes) || null;
+        }
+      }
+    }
+
+    if (caret.parentNode) caret.remove();
+    if (trace) trace.usage = usage;
+    renderWaterfall(nodes, trace);
+    renderLatency(firstDeltaAt, trace);
+    if (trace && trace.degraded && trace.degraded.length) {
+      for (const r of trace.degraded) addNotice(REASON_CN[r] || ("降级：" + r));
+    }
+    setStatus("完成 · 总耗时 " + ms(trace && trace.total_ms) + "ms", "done");
+  } catch (e) {
+    if (caret.parentNode) caret.remove();
+    errMsg = e && e.message ? e.message : String(e);
+    addNotice("请求失败：" + errMsg, true);
+    setStatus("失败", "err");
+  } finally {
+    S.running = false;
+    $("send").disabled = false;
+    if (firstDeltaAt !== null) {
+      S.history.push(Math.round(firstDeltaAt));
+      if (S.history.length > 30) S.history.shift();
+      drawSpark();
+    }
+    refreshMetrics();
+  }
+}
+
+/* ============================================================
+   装配
+   ============================================================ */
+function init() {
+  const chips = $("chips");
+  for (const q of EXAMPLES) {
+    const c = el("span", "chip", q);
+    c.onclick = () => { $("q").value = q; $("q").focus(); };
+    chips.appendChild(c);
+  }
+
+  $("send").onclick = () => ask($("q").value);
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      ask($("q").value);
+    }
+  });
+  $("btn-refresh").onclick = refreshMetrics;
+
+  refreshMetrics();
+  setInterval(refreshMetrics, 3000);
+  drawSpark();
+
+  // 支持 ?q=...&auto=1 直接把问题带进来并自动跑一次，便于分享可复现的演示链接
+  const params = new URLSearchParams(location.search);
+  const preset = params.get("q");
+  if (preset) $("q").value = preset;
+  if (params.get("rerank") === "0") $("f-rerank").checked = false;
+  if (params.get("rewrite") === "1") $("f-rewrite").checked = true;
+
+  $("q").focus();
+  if (preset && params.get("auto") === "1") setTimeout(() => ask(preset), 300);
+}
+
+init();
+</script>
+</body>
+</html>

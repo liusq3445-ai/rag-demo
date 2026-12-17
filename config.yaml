@@ -1,0 +1,56 @@
+# 业务参数（调参改这里，改完重启进程生效）
+# 与 .env 的分工：.env 管"部署环境差异"（key / url / provider），
+#                这里管"业务调参"（top_k / 权重 / 阈值）。
+
+retrieval:
+  vector_top_k: 50
+  bm25_top_k: 50
+  rrf_k: 60
+  rrf_weights:
+    vector: 1.0
+    bm25: 1.0
+  fused_top_n: 50
+  # 12 不是拍脑袋：实测 cross-encoder 约 101ms/对（CPU，512 token），
+  # 12 对 ≈ 1.2s，才能在 TTFT 预算内。GPU/云 rerank 下可放到 20~50。
+  coarse_top_n: 12
+  rerank_top_n: 5
+
+coarse_weights:
+  rrf: 0.55
+  cover: 0.15
+  term: 0.20
+  len: 0.10
+coarse_optimal_len: 220
+
+rerank:
+  batch_size: 16
+  min_score: 0.15
+  # 实测：bge-reranker-base 在 CPU 上约 101ms/对，12 条约 1.2s。
+  # 初版按 11ms/对估的 800ms 导致 100% 超时降级（degraded_total 持续增长）。
+  timeout_ms: 1500
+  doc_max_chars: 512
+
+context:
+  max_docs: 5
+  doc_max_tokens: 512
+  total_max_tokens: 2400
+
+llm:
+  # deepseek-flash 默认开思考模式（effort=high），RAG 问答用不上：
+  # 开了之后首 token 要等思维链、输出 token 也翻倍，TTFT 面板会失真。
+  # 想对比两种模式，把它改成 true 再跑一轮即可（temperature/top_p 在思考模式下不生效）。
+  thinking: false
+  reasoning_effort: low
+  temperature: 0.3
+  max_tokens: 800
+  top_p: 0.9
+  timeout_s: 120
+  keepalive_expiry_s: 300    # 连接池保活上限
+  keepalive_ping_s: 20       # 后台每 20s 用 GET /models 续命（不计 token）
+  first_token_timeout_s: 15
+  max_retries: 3
+  circuit_fail_threshold: 5
+  circuit_open_s: 30
+
+graph:
+  enable_rewrite_default: false

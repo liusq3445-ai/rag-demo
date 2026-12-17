@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 本地配置与密钥
+.env
+.env.local
+
+# 生成的索引（可重建：python scripts/seed_index.py）
+data/index/
+
+# 模型缓存
+models/
+*.onnx
+
+# 编辑器
+.idea/
+.vscode/
+.DS_Store
+
+# 本地临时产物与工作区笔记（不入库）
+.tmp/
+.workbuddy/
+*.lock

@@ -1,0 +1,44 @@
+groups:
+  - name: rag-agent
+    rules:
+      - alert: TTFTDegraded
+        expr: histogram_quantile(0.95, sum by (le) (rate(rag_agent_ttft_seconds_bucket[5m]))) > 2.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "首字延迟 p95 超过 2.5s"
+          description: "当前 {{ $value | humanizeDuration }}。先看 Row B3 阶段拆分：retrieval 涨 → 查重排/召回；llm 涨 → 查 DeepSeek 侧排队。"
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(rag_agent_requests_total{status="error"}[5m]))
+          / clamp_min(sum(rate(rag_agent_requests_total[5m])), 0.001) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "错误率超过 5%"
+          description: "先看 Row E2 LLM 错误分类；若全是 429，检查额度与并发。"
+
+      - alert: EmptyRecallSpike
+        expr: |
+          sum(rate(rag_agent_empty_recall_total[10m]))
+          / clamp_min(sum(rate(rag_agent_requests_total[10m])), 0.001) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "空召回率超过 10%"
+          description: "检索可能已失效：索引缺失、embedding 版本错配、或 Qdrant 掉线。看 Row C1 漏斗与 E3 降级分布。"
+
+      - alert: TokenCostAnomaly
+        expr: |
+          sum(rate(rag_agent_llm_tokens_total{kind="completion"}[10m]))
+          / clamp_min(sum(rate(rag_agent_requests_total[10m])), 0.001) > 1500
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "单请求平均输出 token 超过 1500"
+          description: "检查是否被注入超长 prompt 导致长回答，或存在生成死循环。看 Row D2。"
